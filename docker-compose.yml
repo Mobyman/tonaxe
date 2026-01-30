@@ -1,0 +1,13 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    expose:
+      - "8080"
+  tonaxe:
+    build: .
+    ports:
+      - "8181:80"
+    depends_on:
+      - api
