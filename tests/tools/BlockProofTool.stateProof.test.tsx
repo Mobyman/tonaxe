@@ -74,7 +74,7 @@ describe('BlockProofTool (state proof)', () => {
   });
 
   it('shows hint when state proof has no expected state hash', async () => {
-    window.sessionStorage.setItem('tonaxe-boc-stateProof', sampleTxBocBase64);
+    window.sessionStorage.setItem('tonaxe-block-stateProof', sampleTxBocBase64);
     window.history.pushState({}, '', '?bocSource=session&bocKind=stateProof');
 
     render(<BlockProofTool />);

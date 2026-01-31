@@ -32,6 +32,7 @@ import { blockTlbRoot, blockTlbSchema } from '../lib/tlbSamples';
 import { buildHumanRows } from '../lib/humanize';
 import { buildToolUrl } from '../lib/toolLinks';
 import { type ExpectedHash, type ProofCheck, type ProofStatus, validateProof } from '../lib/proofValidation';
+import { extractStateRootFromBlockLikeBoc } from '../lib/stateRoot';
 import { readToolParam } from '../lib/urlState';
 
 const NETWORK_OPTIONS = [
@@ -259,12 +260,28 @@ export function BlockProofTool() {
     };
     stateHashHints.forEach((hash) => pushHex('state root hash', hash));
     artifacts.forEach((item) => {
-      if (item.kind !== 'state' || !item.boc) return;
-      try {
-        const { cells } = parseBoc(item.boc, 'auto');
-        pushHex('state BOC hash', cells[0].hash(0).toString('hex'));
-      } catch {
-        // ignore invalid state BOCs
+      if (!item.boc) return;
+      if (item.kind === 'state') {
+        try {
+          const { cells } = parseBoc(item.boc, 'auto');
+          pushHex('state BOC hash', cells[0].hash(0).toString('hex'));
+        } catch {
+          // ignore invalid state BOCs
+        }
+        return;
+      }
+      if (item.kind === 'headerProof' || item.kind === 'block') {
+        try {
+          const stateRoot = extractStateRootFromBlockLikeBoc(item.boc);
+          pushHex(
+            item.kind === 'headerProof'
+              ? 'state root hash (header)'
+              : 'state root hash (block)',
+            stateRoot,
+          );
+        } catch {
+          // ignore malformed header/block BOCs
+        }
       }
     });
     return normalizeExpectedList(candidates);
