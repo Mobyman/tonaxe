@@ -3,11 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
+  Icon,
   SegmentedRadioGroup,
   Select,
   TextArea,
   TextInput,
 } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 import { Buffer } from 'buffer';
 
 import { CopyButton } from '../components/CopyButton';
@@ -15,11 +17,13 @@ import { InlineLinks } from '../components/InlineLinks';
 import { TracePanels } from '../components/TracePanels';
 import { ToolLayout } from '../components/ToolLayout';
 import { TruncateValue } from '../components/TruncateValue';
+import { buildAddressLinks, buildBocAction } from '../components/inlineActions';
 import { type BocFormatPreference } from '../lib/boc';
 import { buildTraceFromBoc, type TraceView } from '../lib/trace';
 import { sampleAddress, sampleLiteClientText, sampleTxBocBase64 } from '../lib/samples';
 import { buildToolUrl } from '../lib/toolLinks';
 import { parseTransactionList, type ParsedTxItem } from '../lib/txParser';
+import { readToolParam } from '../lib/urlState';
 
 type Mode = 'boc' | 'account';
 
@@ -32,6 +36,26 @@ type CopyField = 'tx-boc';
 type AccountStateResponse = {
   balance?: { coins?: string };
   lastTx?: { lt?: string; hash?: string } | null;
+  lastTransaction?: { lt?: string; hash?: string } | null;
+  last_tx?: { lt?: string; hash?: string } | null;
+  lastTransLt?: string;
+  lastTransHash?: string;
+  lastTxLt?: string;
+  lastTxHash?: string;
+  lastTransactionLt?: string;
+  lastTransactionHash?: string;
+  state?: {
+    storage?: {
+      lastTransLt?: string;
+      lastTransHash?: string;
+      last_trans_lt?: string;
+      last_trans_hash?: string;
+    };
+    lastTransLt?: string;
+    lastTransHash?: string;
+    last_trans_lt?: string;
+    last_trans_hash?: string;
+  };
 };
 
 const NETWORK_OPTIONS = [
@@ -73,6 +97,42 @@ function normalizeHash(value: unknown): string | null {
   return raw;
 }
 
+function extractLastTx(
+  data: AccountStateResponse | Record<string, unknown> | null | undefined,
+) {
+  if (!data || typeof data !== 'object') return null;
+  const state = (data as AccountStateResponse).state;
+
+  const fromPair = (ltValue: unknown, hashValue: unknown) => {
+    const ltString = ltValue ? String(ltValue).trim() : '';
+    const hashString = normalizeHash(hashValue);
+    if (!ltString || !hashString) return null;
+    return { lt: ltString, hash: hashString };
+  };
+
+  const fromObj = (value: unknown) => {
+    if (!value || typeof value !== 'object') return null;
+    const obj = value as { lt?: unknown; hash?: unknown };
+    return fromPair(obj.lt, obj.hash);
+  };
+
+  return (
+    fromObj((data as AccountStateResponse).lastTx) ||
+    fromObj((data as AccountStateResponse).lastTransaction) ||
+    fromObj((data as AccountStateResponse).last_tx) ||
+    fromPair((data as AccountStateResponse).lastTransLt, (data as AccountStateResponse).lastTransHash) ||
+    fromPair((data as AccountStateResponse).lastTxLt, (data as AccountStateResponse).lastTxHash) ||
+    fromPair(
+      (data as AccountStateResponse).lastTransactionLt,
+      (data as AccountStateResponse).lastTransactionHash,
+    ) ||
+    fromPair(state?.storage?.lastTransLt, state?.storage?.lastTransHash) ||
+    fromPair(state?.storage?.last_trans_lt, state?.storage?.last_trans_hash) ||
+    fromPair(state?.lastTransLt, state?.lastTransHash) ||
+    fromPair(state?.last_trans_lt, state?.last_trans_hash)
+  );
+}
+
 function looksLikeDns(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return false;
@@ -108,12 +168,13 @@ export function TraceTool() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const bocParam = params.get('boc');
-    const traceSource = params.get('traceSource');
-    const urlAddress = params.get('address');
-    const txLt = params.get('txLt');
-    const txHash = normalizeHash(params.get('txHash')) ?? normalizeHash(params.get('hash'));
+    const bocParam = readToolParam('tx-trace', 'boc');
+    const traceSource = readToolParam('tx-trace', 'traceSource');
+    const urlAddress = readToolParam('tx-trace', 'address');
+    const txLt = readToolParam('tx-trace', 'txLt');
+    const txHash =
+      normalizeHash(readToolParam('tx-trace', 'txHash')) ??
+      normalizeHash(readToolParam('tx-trace', 'hash'));
 
     if (bocParam) {
       setInputText(bocParam);
@@ -205,10 +266,7 @@ export function TraceTool() {
   const openBocInspector = (boc: string) => {
     if (typeof window === 'undefined') return;
     window.sessionStorage.setItem('tonaxe-boc', boc);
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'boc-inspector');
-    url.searchParams.set('bocSource', 'session');
-    window.location.assign(url.toString());
+    window.location.assign(buildToolUrl('boc-inspector', { bocSource: 'session' }));
   };
 
   const handleTrace = () => {
@@ -291,16 +349,18 @@ export function TraceTool() {
         const stateData = (await fetchLite('getAccountStateRaw', {
           address: effectiveAddress,
         })) as AccountStateResponse;
-        const lastTx = stateData.lastTx;
+        const lastTx =
+          extractLastTx(stateData) ||
+          extractLastTx(
+            (await fetchLite('getAccountState', {
+              address: effectiveAddress,
+            })) as AccountStateResponse,
+          );
         if (!lastTx?.lt || !lastTx?.hash) {
           throw new Error('Account has no last transaction yet.');
         }
-        const normalized = normalizeHash(lastTx.hash);
-        if (!normalized) {
-          throw new Error('Unable to parse last transaction hash.');
-        }
         startLt = lastTx.lt;
-        startHash = normalized;
+        startHash = lastTx.hash;
       }
 
       if (!startLt || !startHash) {
@@ -364,6 +424,7 @@ export function TraceTool() {
   const actions =
     mode === 'account' ? (
       <Button view="action" size="m" onClick={handleLoad} loading={isLoading}>
+        <Icon data={Play} size={16} />
         Load transactions
       </Button>
     ) : (
@@ -372,6 +433,7 @@ export function TraceTool() {
           Load sample
         </Button>
         <Button view="action" size="m" onClick={handleTrace}>
+          <Icon data={Play} size={16} />
           Trace
         </Button>
       </>
@@ -479,20 +541,7 @@ export function TraceTool() {
                   <div className="control-hint">TON DNS name. Resolve on load.</div>
                 ) : null}
                 {addressForLinks ? (
-                  <InlineLinks
-                    items={[
-                      {
-                        label: 'Address tool',
-                        href: buildToolUrl('address', { address: addressForLinks }),
-                      },
-                      {
-                        label: 'Account link',
-                        href: buildToolUrl('account-explorer', {
-                          address: addressForLinks,
-                        }),
-                      },
-                    ]}
-                  />
+                  <InlineLinks items={buildAddressLinks(addressForLinks)} />
                 ) : null}
               </div>
               <div className="control-row">
@@ -547,13 +596,15 @@ export function TraceTool() {
                       disabled={!activeTx.boc}
                       label="transaction boc"
                     />
-                    <Button
-                      view="outlined"
-                      size="s"
-                      onClick={() => openBocInspector(activeTx.boc)}
-                    >
-                      Open in BOC inspector
-                    </Button>
+                    <InlineLinks
+                      items={[
+                        buildBocAction(
+                          () => openBocInspector(activeTx.boc),
+                          true,
+                          'BOC inspector',
+                        ),
+                      ]}
+                    />
                   </div>
                 ) : null}
               </div>

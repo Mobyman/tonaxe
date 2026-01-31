@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Alert, Button, Select, TextArea, TextInput } from '@gravity-ui/uikit';
+import { Alert, Button, Icon, Select, TextArea, TextInput } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 import { Buffer } from 'buffer';
 
 import { CopyButton } from '../components/CopyButton';
@@ -8,10 +9,17 @@ import { InlineLinks } from '../components/InlineLinks';
 import { ToolLayout } from '../components/ToolLayout';
 import { TransactionPreview } from '../components/TransactionPreview';
 import { TruncateValue } from '../components/TruncateValue';
+import {
+  buildAddressLinks,
+  buildAddressToolLink,
+  buildBocAction,
+  buildTraceAction,
+} from '../components/inlineActions';
 import { sampleAddress, sampleLiteClientText } from '../lib/samples';
 import { buildToolUrl } from '../lib/toolLinks';
 import { type TxView } from '../lib/tx';
 import { parseTransactionList as parseTransactionListFromBoc } from '../lib/txParser';
+import { readToolParam } from '../lib/urlState';
 
 type Network = 'mainnet' | 'testnet' | 'custom';
 
@@ -101,17 +109,20 @@ export function AccountExplorerTool() {
   const [highlightHash, setHighlightHash] = useState<string | null>(null);
   const [highlightLt, setHighlightLt] = useState<string | null>(null);
   const autoLoadRef = useRef(false);
+  const expectedAddressRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const urlAddress = params.get('address');
+    const urlAddress = readToolParam('account-explorer', 'address');
     if (urlAddress) setAddress(urlAddress);
-    const txHash = normalizeHash(params.get('txHash'));
+    const txHash = normalizeHash(readToolParam('account-explorer', 'txHash'));
     if (txHash) setHighlightHash(txHash.toLowerCase());
-    const txLt = params.get('txLt');
+    const txLt = readToolParam('account-explorer', 'txLt');
     if (txLt) setHighlightLt(txLt);
-    if (urlAddress) autoLoadRef.current = true;
+    if (urlAddress) {
+      expectedAddressRef.current = urlAddress;
+    }
+    autoLoadRef.current = true;
   }, []);
 
   useEffect(() => {
@@ -145,6 +156,12 @@ export function AccountExplorerTool() {
     if (!autoLoadRef.current) return;
     if (!address.trim()) return;
     if (isLoading) return;
+    if (
+      expectedAddressRef.current &&
+      address.trim() !== expectedAddressRef.current.trim()
+    ) {
+      return;
+    }
     autoLoadRef.current = false;
     handleLoad();
   }, [address, network, countText, isLoading]);
@@ -188,27 +205,13 @@ export function AccountExplorerTool() {
   const openBocInspector = (boc: string) => {
     if (typeof window === 'undefined') return;
     window.sessionStorage.setItem('tonaxe-boc', boc);
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'boc-inspector');
-    url.searchParams.set('bocSource', 'session');
-    window.location.assign(url.toString());
+    window.location.assign(buildToolUrl('boc-inspector', { bocSource: 'session' }));
   };
 
   const openTxTrace = (boc: string) => {
     if (typeof window === 'undefined') return;
     window.sessionStorage.setItem('tonaxe-trace', boc);
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'tx-trace');
-    url.searchParams.set('traceSource', 'session');
-    window.location.assign(url.toString());
-  };
-
-  const openAddressTool = () => {
-    if (typeof window === 'undefined' || !addressForLinks) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'address');
-    url.searchParams.set('address', addressForLinks);
-    window.location.assign(url.toString());
+    window.location.assign(buildToolUrl('tx-trace', { traceSource: 'session' }));
   };
 
   const lastTxBoc = useMemo(() => {
@@ -389,6 +392,7 @@ export function AccountExplorerTool() {
       description="Inspect account state and recent transactions via lite server."
       actions={
         <Button view="action" size="m" onClick={handleLoad} loading={isLoading}>
+          <Icon data={Play} size={16} />
           Load account
         </Button>
       }
@@ -409,14 +413,9 @@ export function AccountExplorerTool() {
                 disabled={!copyAddressValue}
                 label="address"
               />
-              <Button
-                view="outlined"
-                size="s"
-                onClick={openAddressTool}
-                disabled={!addressForLinks}
-              >
-                Open in Address tools
-              </Button>
+              {addressForLinks ? (
+                <InlineLinks items={[buildAddressToolLink(addressForLinks, true)]} />
+              ) : null}
             </div>
           </div>
           <div className="control-group">
@@ -436,20 +435,7 @@ export function AccountExplorerTool() {
               <div className="control-hint">TON DNS name. Resolve on load.</div>
             ) : null}
             {addressForLinks ? (
-              <InlineLinks
-                items={[
-                  {
-                    label: 'Address tool',
-                    href: buildToolUrl('address', { address: addressForLinks }),
-                  },
-                  {
-                    label: 'Account link',
-                    href: buildToolUrl('account-explorer', {
-                      address: addressForLinks,
-                    }),
-                  },
-                ]}
-              />
+              <InlineLinks items={buildAddressLinks(addressForLinks)} />
             ) : null}
           </div>
           <div className="control-group">
@@ -479,17 +465,15 @@ export function AccountExplorerTool() {
                         <InlineLinks
                           items={[
                             {
-                              label: 'Trace',
-                              onClick: () => {
+                              ...buildTraceAction(() => {
                                 if (lastTxBoc) openTxTrace(lastTxBoc);
-                              },
+                              }),
                               disabled: !lastTxBoc,
                             },
                             {
-                              label: 'BOC',
-                              onClick: () => {
+                              ...buildBocAction(() => {
                                 if (lastTxBoc) openBocInspector(lastTxBoc);
-                              },
+                              }),
                               disabled: !lastTxBoc,
                             },
                           ]}
@@ -521,16 +505,20 @@ export function AccountExplorerTool() {
                   disabled={!activeTx.boc}
                   label="transaction boc"
                 />
-                <Button view="outlined" size="s" onClick={() => openTxTrace(activeTx.boc)}>
-                  Open in Tx trace
-                </Button>
-                <Button
-                  view="outlined"
-                  size="s"
-                  onClick={() => openBocInspector(activeTx.boc)}
-                >
-                  Open in BOC inspector
-                </Button>
+                <InlineLinks
+                  items={[
+                    buildTraceAction(
+                      () => openTxTrace(activeTx.boc),
+                      true,
+                      'Tx trace',
+                    ),
+                    buildBocAction(
+                      () => openBocInspector(activeTx.boc),
+                      true,
+                      'BOC inspector',
+                    ),
+                  ]}
+                />
               </div>
             ) : null}
           </div>

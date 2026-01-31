@@ -16,7 +16,10 @@
     "lint:fix": "eslint . --fix && stylelint \"src/**/*.css\" --fix",
     "format": "prettier . --check",
     "format:write": "prettier . --write",
-    "prepare": "husky install"
+    "prepare": "husky install",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "test:ui": "vitest --ui"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx}": [
@@ -48,11 +51,15 @@
     "@commitlint/cli": "latest",
     "@commitlint/config-conventional": "latest",
     "@eslint/js": "latest",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "@typescript-eslint/eslint-plugin": "latest",
     "@typescript-eslint/parser": "latest",
     "@vitejs/plugin-react": "^5.1.2",
+    "@vitest/ui": "^4.0.18",
     "eslint": "latest",
     "eslint-config-prettier": "latest",
     "eslint-plugin-import": "latest",
@@ -60,12 +67,16 @@
     "eslint-plugin-react": "latest",
     "eslint-plugin-react-hooks": "latest",
     "globals": "latest",
+    "happy-dom": "^20.4.0",
     "husky": "latest",
+    "jsdom": "^27.4.0",
     "lint-staged": "latest",
+    "msw": "^2.12.7",
     "prettier": "latest",
     "stylelint": "latest",
     "stylelint-config-standard": "latest",
     "stylelint-order": "latest",
-    "vite": "^5.4.21"
+    "vite": "^5.4.21",
+    "vitest": "^4.0.18"
   }
 }

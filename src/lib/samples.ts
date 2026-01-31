@@ -27,10 +27,15 @@ export const sampleLiteServerText = JSON.stringify(sampleLiteServer, null, 2);
 export const sampleLiteClientText = JSON.stringify(sampleLiteClient, null, 2);
 
 export const sampleAddress = {
-  bounceable: 'EQDa-XdOiibdijiD3ZGH2cWtjehqT3XilSOaNYZNsZHg_8QM',
-  unbounceable: 'UQDa-XdOiibdijiD3ZGH2cWtjehqT3XilSOaNYZNsZHg_5nJ',
-  raw: '0:daf9774e8a26dd8a3883dd9187d9c5ad8de86a4f75e295239a35864db191e0ff',
+  bounceable: 'EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N',
+  unbounceable: 'UQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqEBI',
+  raw: '0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8',
 };
+
+export const sampleJettonMasterAddress =
+  'EQA4pCk0yK-JCwFD4Nl5ZE4pmlg4DkK-1Ou4HAUQ6RObZNMi';
+export const sampleNftItemAddress =
+  'EQB43-VCmf17O7YMd51fAvOjcMkCw46N_3JMCoegH_ZDo40e';
 
 export const sampleBocBase64 =
   'te6cckEBAQEASwAAkmIAbXy7p0UTbsUcQe7Iw+zi1sb0NSe68UqRzRrDJtjI8H/AbwW1nTsgAAAAAAAAAAAAAAAAAAAAAAAAAFRvbmF4ZSBzYW1wbGXchX9U';
@@ -57,3 +62,6 @@ export const sampleStackJson = JSON.stringify(
 
 export const sampleStateInitCodeBoc = sampleBocBase64;
 export const sampleStateInitDataBoc = '';
+
+export const sampleStorageBagId =
+  '7fea7af2325f0a5b6908939c9d72f92db4c0ca52cca8ce2c48bb2708bf188541';

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
-import { Alert, Button, TextArea } from '@gravity-ui/uikit';
+import { Alert, Button, Icon, TextArea } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 
 import { CopyButton } from '../components/CopyButton';
 import { ToolLayout } from '../components/ToolLayout';
@@ -69,6 +70,7 @@ export function LiteConfigTool() {
             Load sample
           </Button>
           <Button view="action" size="m" onClick={handleConvert}>
+            <Icon data={Play} size={16} />
             Convert
           </Button>
         </>

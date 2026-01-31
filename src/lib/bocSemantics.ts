@@ -1,10 +1,17 @@
 import { type Cell, type Message, type Transaction } from '@ton/core';
 
 import { autoDecode, serializeValue, type DecodeCandidate } from './boc';
+import { describeExoticCell } from './exotic';
 import { decodeMessageOpcode } from './opcodes';
 import { buildMessageView, buildTransactionView, type TxMessageView, type TxView } from './tx';
 
 export type CellSemantic =
+  | {
+      kind: 'exotic';
+      title: string;
+      payload: string;
+      details: Array<{ label: string; value: string }>;
+    }
   | {
       kind: 'transaction';
       title: string;
@@ -37,6 +44,31 @@ function formatDetails(details: Array<{ label: string; value: string | undefined
 }
 
 export function getCellSemantics(cell: Cell): CellSemantic | null {
+  if (cell.isExotic) {
+    const exotic = describeExoticCell(cell);
+    const payload = JSON.stringify(
+      {
+        type: exotic.typeName,
+        typeId: exotic.typeId,
+        details: exotic.payload ?? null,
+        error: exotic.error ?? null,
+      },
+      null,
+      2,
+    );
+    return {
+      kind: 'exotic',
+      title: `Exotic: ${exotic.typeName}`,
+      payload,
+      details: formatDetails([
+        { label: 'Type id', value: exotic.typeId >= 0 ? `0x${exotic.typeId.toString(16)}` : undefined },
+        { label: 'Bits', value: cell.bits.length.toString() },
+        { label: 'Refs', value: cell.refs.length.toString() },
+        ...exotic.details,
+      ]),
+    };
+  }
+
   const auto = autoDecode(cell);
   const candidate = auto.selected ?? getBestCandidate(auto.candidates);
   if (!candidate || !candidate.ok || !candidate.data) return null;

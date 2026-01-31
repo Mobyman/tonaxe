@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { Alert, Button, TextArea } from '@gravity-ui/uikit';
+import { Alert, Button, Icon, TextArea } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 import { Address } from '@ton/core';
 
 import { CopyButton } from '../components/CopyButton';
 import { ToolLayout } from '../components/ToolLayout';
 import { sampleAddress } from '../lib/samples';
+import { readToolParam } from '../lib/urlState';
 
 type AddressOutput = {
   raw: string;
@@ -83,8 +85,7 @@ export function AddressTool() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const addressParam = params.get('address');
+    const addressParam = readToolParam('address', 'address');
     if (addressParam) {
       setInputText(addressParam);
       try {
@@ -144,6 +145,7 @@ export function AddressTool() {
             Load sample
           </Button>
           <Button view="action" size="m" onClick={handleConvert}>
+            <Icon data={Play} size={16} />
             Convert
           </Button>
         </>

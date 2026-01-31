@@ -7,6 +7,7 @@ export type InlineLink = {
   title?: string;
   disabled?: boolean;
   icon?: ReactNode;
+  iconOnly?: boolean;
 };
 
 type InlineLinksProps = {
@@ -20,22 +21,27 @@ export function InlineLinks({ items, className }: InlineLinksProps) {
   return (
     <div className={`inline-links${className ? ` ${className}` : ''}`}>
       {visible.map((item) => {
+        const title = item.title ?? item.label;
         const content = (
           <>
             {item.icon ? <span className="inline-link-icon">{item.icon}</span> : null}
-            <span>{item.label}</span>
+            <span className="inline-link-label">{item.label}</span>
           </>
         );
+        const linkClass = `inline-link${item.disabled ? ' is-disabled' : ''}${
+          item.iconOnly ? ' is-icon-only' : ''
+        }`;
 
         if (item.href) {
           return (
             <a
               key={item.label}
-              className={`inline-link${item.disabled ? ' is-disabled' : ''}`}
+              className={linkClass}
               href={item.href}
               target="_blank"
               rel="noreferrer"
-              title={item.title ?? item.label}
+              title={title}
+              aria-label={item.iconOnly ? title : undefined}
               aria-disabled={item.disabled ? 'true' : undefined}
             >
               {content}
@@ -47,9 +53,10 @@ export function InlineLinks({ items, className }: InlineLinksProps) {
           <button
             key={item.label}
             type="button"
-            className={`inline-link${item.disabled ? ' is-disabled' : ''}`}
+            className={linkClass}
             onClick={item.disabled ? undefined : item.onClick}
-            title={item.title ?? item.label}
+            title={title}
+            aria-label={item.iconOnly ? title : undefined}
             disabled={item.disabled}
           >
             {content}

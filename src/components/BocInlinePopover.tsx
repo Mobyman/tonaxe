@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
-import { Button } from '@gravity-ui/uikit';
+import { InlineLinks } from './InlineLinks';
+import { buildBlockProofAction, buildBocAction } from './inlineActions';
 
-import { parseBoc } from '../lib/boc';
+import { autoDecode, parseBoc, serializeValue } from '../lib/boc';
 import { getCellSemantics } from '../lib/bocSemantics';
 import { tokenizeBocBuffer, type BocTokenLayout } from '../lib/bocTokens';
+import { buildHumanRows } from '../lib/humanize';
+import { HumanRows } from './HumanRows';
 import { OpcodeChip } from './OpcodeChip';
 
 type BocInlinePopoverProps = {
@@ -12,6 +15,7 @@ type BocInlinePopoverProps = {
   anchorRect: DOMRect;
   onClose: () => void;
   onOpenInspector?: () => void;
+  extraActions?: Array<{ label: string; onClick: () => void }>;
 };
 
 export function BocInlinePopover({
@@ -19,6 +23,7 @@ export function BocInlinePopover({
   anchorRect,
   onClose,
   onOpenInspector,
+  extraActions,
 }: BocInlinePopoverProps) {
   const [layout, setLayout] = useState<BocTokenLayout | null>(null);
   const [cells, setCells] = useState<ReturnType<typeof parseBoc>['cells']>([]);
@@ -59,15 +64,40 @@ export function BocInlinePopover({
     return getCellSemantics(selectedCell);
   }, [selectedCell]);
 
+  const decodeInfo = useMemo(() => {
+    if (!selectedCell) return null;
+    return autoDecode(selectedCell);
+  }, [selectedCell]);
+
+  const bestCandidate = useMemo(() => {
+    if (!decodeInfo) return null;
+    if (decodeInfo.selected) return decodeInfo.selected;
+    return decodeInfo.candidates.find((item) => item.ok) ?? null;
+  }, [decodeInfo]);
+
+  const humanRows = useMemo(() => {
+    if (!bestCandidate || !bestCandidate.ok || !bestCandidate.data) return [];
+    return buildHumanRows(serializeValue(bestCandidate.data), { maxRows: 80 });
+  }, [bestCandidate]);
+
+  const parsedPayload = useMemo(() => {
+    if (!bestCandidate || !bestCandidate.ok || !bestCandidate.data) return '';
+    try {
+      return JSON.stringify(serializeValue(bestCandidate.data), null, 2);
+    } catch {
+      return '';
+    }
+  }, [bestCandidate]);
+
   const style = useMemo(() => {
     const padding = 12;
     const maxWidth = 540;
-    const minWidth = 360;
     const viewportWidth = typeof window === 'undefined' ? 1200 : window.innerWidth;
     const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight;
+    const width = Math.min(maxWidth, Math.max(240, viewportWidth - padding * 2));
     const left = Math.min(
       Math.max(anchorRect.left, padding),
-      viewportWidth - maxWidth - padding,
+      viewportWidth - width - padding,
     );
     const top = Math.min(
       anchorRect.bottom + 8,
@@ -76,8 +106,8 @@ export function BocInlinePopover({
     return {
       top,
       left,
-      minWidth,
-      maxWidth,
+      width,
+      maxWidth: width,
     } as CSSProperties;
   }, [anchorRect]);
 
@@ -93,7 +123,11 @@ export function BocInlinePopover({
       if (popoverRef.current && popoverRef.current.contains(target)) return;
       onClose();
     };
-    const handleScroll = () => onClose();
+    const handleScroll = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && popoverRef.current?.contains(target)) return;
+      onClose();
+    };
     window.addEventListener('keydown', handleKey);
     window.addEventListener('mousedown', handleClick);
     window.addEventListener('scroll', handleScroll, true);
@@ -114,14 +148,17 @@ export function BocInlinePopover({
           <div className="boc-popover-hint">Click segments to see semantic hints</div>
         </div>
         <div className="boc-popover-actions">
-          {onOpenInspector ? (
-            <Button view="flat" size="s" onClick={onOpenInspector}>
-              Open full inspector
-            </Button>
-          ) : null}
-          <Button view="flat" size="s" onClick={onClose}>
-            Close
-          </Button>
+          <InlineLinks
+            items={[
+              ...(extraActions?.map((action) =>
+                buildBlockProofAction(action.onClick, true, action.label),
+              ) ?? []),
+              ...(onOpenInspector
+                ? [buildBocAction(onOpenInspector, true, 'Open full inspector')]
+                : []),
+              buildBocAction(onClose, true, 'Close'),
+            ]}
+          />
         </div>
       </div>
 
@@ -200,13 +237,53 @@ export function BocInlinePopover({
                       <OpcodeChip opcodeHex={semantic.message.opcodeHex ?? null} />
                     </div>
                   ) : null}
-                  {semantic.kind === 'other' ? (
-                    <pre className="json-view">{semantic.payload}</pre>
-                  ) : null}
                 </div>
               ) : (
                 <div className="boc-semantic-hint">No semantic decoder matched.</div>
               )}
+              {humanRows.length ? (
+                <div className="boc-semantic">
+                  <div className="boc-semantic-title">
+                    Human view{bestCandidate?.strict ? ' · strict' : bestCandidate?.ok ? ' · non-strict' : ''}
+                  </div>
+                  <HumanRows rows={humanRows} compact />
+                </div>
+              ) : null}
+              {parsedPayload ? (
+                <div className="boc-semantic">
+                  <div className="boc-semantic-title">Parsed payload (JSON)</div>
+                  <pre className="json-view">{parsedPayload}</pre>
+                </div>
+              ) : null}
+              {decodeInfo ? (
+                <div className="boc-candidates">
+                  <div className="boc-candidates-title">Decoder candidates</div>
+                  <div className="boc-candidates-list">
+                    {decodeInfo.candidates.map((candidate) => {
+                      const isSelected = bestCandidate?.id === candidate.id && candidate.ok;
+                      return (
+                        <div
+                          key={candidate.id}
+                          className={`boc-candidate${candidate.ok ? ' is-ok' : ' is-fail'}${isSelected ? ' is-selected' : ''}`}
+                        >
+                          <div className="boc-candidate-label">{candidate.label}</div>
+                          <div className="boc-candidate-meta">
+                            {candidate.ok
+                              ? `${candidate.strict ? 'strict' : 'non-strict'} · ${candidate.remainingBits} bits / ${candidate.remainingRefs} refs`
+                              : candidate.error || 'Decode failed'}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+              {semantic?.kind === 'other' ? (
+                <div className="boc-semantic">
+                  <div className="boc-semantic-title">Raw payload</div>
+                  <pre className="json-view">{semantic.payload}</pre>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="panel-hint">Click a token to inspect its meaning.</div>

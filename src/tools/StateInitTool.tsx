@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
-import { Alert, Button, Checkbox, Select, TextArea, TextInput } from '@gravity-ui/uikit';
+import { Alert, Button, Checkbox, Icon, Select, TextArea, TextInput } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 import {
   beginCell,
   contractAddress,
@@ -286,6 +287,7 @@ export function StateInitTool() {
             Load sample
           </Button>
           <Button view="action" size="m" onClick={handleBuild}>
+            <Icon data={Play} size={16} />
             Build
           </Button>
         </>

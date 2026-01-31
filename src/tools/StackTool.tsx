@@ -3,11 +3,13 @@ import { useMemo, useState } from 'react';
 import {
   Alert,
   Button,
+  Icon,
   Select,
   SegmentedRadioGroup,
   TextArea,
   TextInput,
 } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 import { parseTuple, serializeTuple } from '@ton/core';
 
 import { CopyButton } from '../components/CopyButton';
@@ -338,6 +340,7 @@ export function StackTool() {
             Load sample
           </Button>
           <Button view="action" size="m" onClick={handleBuild}>
+            <Icon data={Play} size={16} />
             Build params
           </Button>
         </>
@@ -511,6 +514,7 @@ export function StackTool() {
               <div className="panel-hint">Lite node get-method request</div>
             </div>
             <Button view="action" size="m" onClick={handleRun} loading={isLoading}>
+              <Icon data={Play} size={16} />
               Run method
             </Button>
           </div>

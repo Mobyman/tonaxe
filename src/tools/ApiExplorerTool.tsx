@@ -3,17 +3,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
+  Icon,
   SegmentedRadioGroup,
   TextArea,
   TextInput,
 } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 
 import { BocInlinePopover } from '../components/BocInlinePopover';
 import { CopyButton } from '../components/CopyButton';
+import { InlineLinks } from '../components/InlineLinks';
 import { TransactionPreview } from '../components/TransactionPreview';
 import { ToolLayout } from '../components/ToolLayout';
+import {
+  findBlockArtifactsInText,
+  type DetectedBlockArtifact,
+} from '../lib/blockArtifacts';
 import { highlightJson } from '../lib/jsonHighlight';
 import { findTransactionsInText, type DetectedTransaction } from '../lib/tx';
+import { getPackedState, readToolParams, setToolStateUrl } from '../lib/urlState';
+import { buildToolUrl } from '../lib/toolLinks';
+import { buildBlockProofAction, buildBocAction } from '../components/inlineActions';
 
 type Network = 'mainnet' | 'testnet' | 'custom';
 
@@ -282,14 +292,14 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
   const [highlightedBocs, setHighlightedBocs] = useState<string[]>([]);
   const [inlineBoc, setInlineBoc] = useState<string | null>(null);
   const [inlineAnchor, setInlineAnchor] = useState<DOMRect | null>(null);
+  const [inlineArtifact, setInlineArtifact] = useState<DetectedBlockArtifact | null>(null);
   const [history, setHistory] = useState<ApiHistoryItem[]>([]);
   const applyHistoryRef = useRef<ApiHistoryItem | null>(null);
   const initialUrlState = useMemo<ApiUrlState | null>(() => {
     if (typeof window === 'undefined') return null;
-    const params = new URLSearchParams(window.location.search);
-    const prefix = `${config.id}_`;
+    const params = readToolParams(config.id, { prefix: `${config.id}_` });
     const readValue = (key: string) => {
-      const value = params.get(`${prefix}${key}`);
+      const value = params[key];
       return value && value.trim() ? value : undefined;
     };
     const readJson = <T,>(key: string): T | undefined => {
@@ -318,7 +328,11 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
   }, [config.id]);
   const initialUrlStateRef = useRef<ApiUrlState | null>(initialUrlState);
   const initialStateAppliedRef = useRef(false);
-  const skipUrlSyncRef = useRef(true);
+  const initialSkipUrlSync =
+    typeof window === 'undefined'
+      ? true
+      : Boolean(getPackedState()?.tool === config.id);
+  const skipUrlSyncRef = useRef(initialSkipUrlSync);
 
   useEffect(() => {
     if (network === 'custom') return;
@@ -453,41 +467,17 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
   const updateUrlState = useCallback(
     (nextState: ApiUrlState, options: { push?: boolean } = {}) => {
       if (typeof window === 'undefined') return;
-      const url = new URL(window.location.href);
-      const params = url.searchParams;
-      const prefix = `${config.id}_`;
-      const setValue = (key: string, value: string | undefined) => {
-        const fullKey = `${prefix}${key}`;
-        if (!value) {
-          params.delete(fullKey);
-          return;
-        }
-        params.set(fullKey, value);
-      };
-      const setJsonValue = (key: string, value: Record<string, string> | undefined) => {
-        const fullKey = `${prefix}${key}`;
-        if (!value || !Object.keys(value).length) {
-          params.delete(fullKey);
-          return;
-        }
-        params.set(fullKey, JSON.stringify(value));
-      };
-      const setTool = () => {
-        params.set('tool', config.id);
-      };
-      setTool();
-      setValue('network', nextState.network);
-      setValue('baseUrl', nextState.baseUrl);
-      setValue('token', nextState.token);
-      setValue('method', nextState.methodId);
-      setValue('filter', nextState.methodFilter);
-      setJsonValue('params', nextState.paramValues);
-      setValue('body', nextState.bodyText);
-      if (options.push) {
-        window.history.pushState({}, '', url);
-      } else {
-        window.history.replaceState({}, '', url);
+      const packed: Record<string, string> = {};
+      if (nextState.network) packed.network = nextState.network;
+      if (nextState.baseUrl) packed.baseUrl = nextState.baseUrl;
+      if (nextState.token) packed.token = nextState.token;
+      if (nextState.methodId) packed.method = nextState.methodId;
+      if (nextState.methodFilter) packed.filter = nextState.methodFilter;
+      if (nextState.paramValues && Object.keys(nextState.paramValues).length) {
+        packed.params = JSON.stringify(nextState.paramValues);
       }
+      if (nextState.bodyText) packed.body = nextState.bodyText;
+      setToolStateUrl(config.id, packed, options);
     },
     [config.id],
   );
@@ -500,6 +490,19 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
     () => findTransactionsInText(responseText),
     [responseText],
   );
+  const detectedBlockArtifacts = useMemo(
+    () => findBlockArtifactsInText(responseText),
+    [responseText],
+  );
+  const artifactByBoc = useMemo(() => {
+    const map = new Map<string, DetectedBlockArtifact>();
+    detectedBlockArtifacts.forEach((item) => {
+      if (item.boc && !map.has(item.boc)) {
+        map.set(item.boc, item);
+      }
+    });
+    return map;
+  }, [detectedBlockArtifacts]);
 
   useEffect(() => {
     setActiveTxIndex(0);
@@ -513,6 +516,7 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
     setHighlightedBocs(bocs);
     setInlineBoc(null);
     setInlineAnchor(null);
+    setInlineArtifact(null);
   }, [responseText]);
 
   const handleCopy = async () => {
@@ -529,10 +533,22 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
   const openBocInspector = (boc: string) => {
     if (typeof window === 'undefined') return;
     window.sessionStorage.setItem('tonaxe-boc', boc);
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'boc-inspector');
-    url.searchParams.set('bocSource', 'session');
-    window.location.assign(url.toString());
+    window.location.assign(buildToolUrl('boc-inspector', { bocSource: 'session' }));
+  };
+
+  const openBlockTool = (artifact: DetectedBlockArtifact) => {
+    if (typeof window === 'undefined') return;
+    const params: Record<string, string> = {};
+    if (artifact.blockId) {
+      params.blockId = JSON.stringify(artifact.blockId);
+    }
+    if (artifact.boc) {
+      const key = `tonaxe-block-${artifact.kind}`;
+      window.sessionStorage.setItem(key, artifact.boc);
+      params.bocSource = 'session';
+      params.bocKind = artifact.kind;
+    }
+    window.location.assign(buildToolUrl('block-proofs', params));
   };
 
   const handleCopyTx = async (index: number, tx: DetectedTransaction) => {
@@ -581,6 +597,7 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
     const rect = bocMatch.getBoundingClientRect();
     setInlineAnchor(rect);
     setInlineBoc(boc);
+    setInlineArtifact(artifactByBoc.get(boc) ?? null);
   };
 
   const applyHistory = (item: ApiHistoryItem) => {
@@ -831,6 +848,7 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
             Copy cURL
           </Button>
           <Button view="action" size="m" onClick={handleSend} loading={isLoading}>
+            <Icon data={Play} size={16} />
             Send request
           </Button>
         </>
@@ -881,118 +899,122 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
           </div>
         </section>
 
-        <section className="panel request-panel">
-          <div className="panel-header">
-            <div>
-              <div className="panel-title">Request</div>
-              <div className="panel-hint">Parameters and body</div>
+        <div className="api-request-stack">
+          <section className="panel request-panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">Request</div>
+                <div className="panel-hint">Parameters and body</div>
+              </div>
             </div>
-          </div>
-          <div className="request-scroll">
-            {selectedMethod ? (
-              <div className="method-details">
-                <div className="method-selected">
-                  <div className="method-line is-truncated">
-                    <span
-                      className="method-badge"
-                      data-method={selectedMethod.method.toLowerCase()}
-                    >
-                      {selectedMethod.method}
-                    </span>
-                    <span className="method-path">{selectedMethod.path}</span>
-                  </div>
-                  <div className="method-summary">
-                    {selectedMethod.summary || selectedMethod.description || selectedMethod.id}
-                  </div>
-                </div>
-                <div className="panel-title">Parameters</div>
-                {selectedMethod.parameters.length ? (
-                  <div className="parameter-list">
-                    {selectedMethod.parameters.map((param) => {
-                      const key = paramKey(param);
-                      return (
-                        <div key={key} className="control-group">
-                          <div className="control-label">{param.name}</div>
-                          <TextInput
-                            value={paramValues[key] ?? ''}
-                            size="m"
-                            placeholder={param.required ? 'Required' : 'Optional'}
-                            onUpdate={(value) =>
-                              setParamValues((current) => ({ ...current, [key]: value }))
-                            }
-                          />
-                          <div className="control-hint">{buildParamHint(param)}</div>
-                          {param.description ? (
-                            <div className="control-hint">{param.description}</div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="panel-hint">No parameters.</div>
-                )}
-
-                {selectedMethod.requestBody ? (
-                  <div className="request-body">
-                    <div className="panel-title">Body</div>
-                    <div className="panel-hint">
-                      {selectedMethod.requestBody.contentTypes?.join(', ') ||
-                        'application/json'}
+            <div className="request-scroll">
+              {selectedMethod ? (
+                <div className="method-details">
+                  <div className="method-selected">
+                    <div className="method-line is-truncated">
+                      <span
+                        className="method-badge"
+                        data-method={selectedMethod.method.toLowerCase()}
+                      >
+                        {selectedMethod.method}
+                      </span>
+                      <span className="method-path">{selectedMethod.path}</span>
                     </div>
-                    {selectedMethod.requestBody.description ? (
-                      <div className="panel-hint">{selectedMethod.requestBody.description}</div>
-                    ) : null}
-                    <TextArea
-                      value={bodyText}
-                      minRows={6}
-                      className="code-area"
-                      controlProps={{ spellCheck: false }}
-                      onUpdate={setBodyText}
-                    />
+                    <div className="method-summary">
+                      {selectedMethod.summary || selectedMethod.description || selectedMethod.id}
+                    </div>
                   </div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="panel-hint">Select a method to see parameters.</div>
-            )}
-            {history.length ? (
-              <div className="history-panel">
-                <div className="panel-header compact">
-                  <div>
-                    <div className="panel-title">History</div>
-                    <div className="panel-hint">Recent requests</div>
-                  </div>
+                  <div className="panel-title">Parameters</div>
+                  {selectedMethod.parameters.length ? (
+                    <div className="parameter-list">
+                      {selectedMethod.parameters.map((param) => {
+                        const key = paramKey(param);
+                        return (
+                          <div key={key} className="control-group">
+                            <div className="control-label">{param.name}</div>
+                            <TextInput
+                              value={paramValues[key] ?? ''}
+                              size="m"
+                              placeholder={param.required ? 'Required' : 'Optional'}
+                              onUpdate={(value) =>
+                                setParamValues((current) => ({ ...current, [key]: value }))
+                              }
+                            />
+                            <div className="control-hint">{buildParamHint(param)}</div>
+                            {param.description ? (
+                              <div className="control-hint">{param.description}</div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="panel-hint">No parameters.</div>
+                  )}
+
+                  {selectedMethod.requestBody ? (
+                    <div className="request-body">
+                      <div className="panel-title">Body</div>
+                      <div className="panel-hint">
+                        {selectedMethod.requestBody.contentTypes?.join(', ') ||
+                          'application/json'}
+                      </div>
+                      {selectedMethod.requestBody.description ? (
+                        <div className="panel-hint">
+                          {selectedMethod.requestBody.description}
+                        </div>
+                      ) : null}
+                      <TextArea
+                        value={bodyText}
+                        minRows={6}
+                        className="code-area"
+                        controlProps={{ spellCheck: false }}
+                        onUpdate={setBodyText}
+                      />
+                    </div>
+                  ) : null}
                 </div>
-                <div className="method-list history-list">
-                  {history.map((item) => (
-                    <Button
-                      key={item.id}
-                      view="flat"
-                      size="s"
-                      width="max"
-                      className="method-item"
-                      onClick={() => applyHistory(item)}
-                    >
-                      <span className="method-line is-truncated">
-                        <span
-                          className="method-badge"
-                          data-method={item.method.toLowerCase()}
-                        >
-                          {item.method}
-                        </span>
-                        <span className="method-path">{item.path}</span>
-                      </span>
-                      <span className="method-summary">
-                        {item.ok ? 'ok' : 'error'} • {item.baseUrl}
-                      </span>
-                    </Button>
-                  ))}
+              ) : (
+                <div className="panel-hint">Select a method to see parameters.</div>
+              )}
+            </div>
+          </section>
+          {history.length ? (
+            <section className="panel history-panel">
+              <div className="panel-header compact">
+                <div>
+                  <div className="panel-title">History</div>
+                  <div className="panel-hint">Recent requests</div>
                 </div>
               </div>
-            ) : null}
-          </div>
-        </section>
+              <div className="method-list history-list">
+                {history.map((item) => (
+                  <Button
+                    key={item.id}
+                    view="flat"
+                    size="s"
+                    width="max"
+                    className="method-item"
+                    onClick={() => applyHistory(item)}
+                  >
+                    <span className="method-line is-truncated">
+                      <span
+                        className="method-badge"
+                        data-method={item.method.toLowerCase()}
+                      >
+                        {item.method}
+                      </span>
+                      <span className="method-path">{item.path}</span>
+                    </span>
+                    <span className="method-summary">
+                      {item.ok ? 'ok' : 'error'} • {item.baseUrl}
+                    </span>
+                  </Button>
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
 
         <section className="panel response-panel">
           <div className="panel-header">
@@ -1036,8 +1058,19 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
                 onClose={() => {
                   setInlineBoc(null);
                   setInlineAnchor(null);
+                  setInlineArtifact(null);
                 }}
                 onOpenInspector={() => openBocInspector(inlineBoc)}
+                extraActions={
+                  inlineArtifact
+                    ? [
+                        {
+                          label: 'Open block/proof',
+                          onClick: () => openBlockTool(inlineArtifact),
+                        },
+                      ]
+                    : undefined
+                }
               />
             ) : null}
             {activeTx ? (
@@ -1054,13 +1087,15 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
                       disabled={!activeTx.source}
                       label="transaction boc"
                     />
-                    <Button
-                      view="outlined"
-                      size="s"
-                      onClick={() => handleOpenTxInBoc(activeTx)}
-                    >
-                      Open in BOC inspector
-                    </Button>
+                    <InlineLinks
+                      items={[
+                        buildBocAction(
+                          () => handleOpenTxInBoc(activeTx),
+                          true,
+                          'BOC inspector',
+                        ),
+                      ]}
+                    />
                   </div>
                 </div>
                 {detectedTransactions.length > 1 ? (
@@ -1087,6 +1122,46 @@ function ApiExplorerTool({ config }: { config: ProviderConfig }) {
                   </div>
                 )}
                 <TransactionPreview txView={activeTx.txView} />
+              </div>
+            ) : null}
+            {detectedBlockArtifacts.length ? (
+              <div className="tx-detected">
+                <div className="panel-header compact">
+                  <div>
+                    <div className="panel-title">Detected blocks & proofs</div>
+                    <div className="panel-hint">Parsed from response payload</div>
+                  </div>
+                </div>
+                <div className="tx-detected-list">
+                  {detectedBlockArtifacts.map((item, index) => (
+                    <div key={`${item.kind}-${index}`} className="output-item">
+                      <div className="panel-header compact">
+                        <div>
+                          <div className="panel-title">{item.label}</div>
+                          <div className="panel-hint">{item.path}</div>
+                        </div>
+                        <InlineLinks
+                          items={[
+                            buildBlockProofAction(
+                              () => openBlockTool(item),
+                              true,
+                              'Block proofs',
+                            ),
+                            buildBocAction(
+                              () => {
+                                if (!item.boc) return;
+                                openBocInspector(item.boc);
+                              },
+                              true,
+                              'BOC inspector',
+                              !item.boc,
+                            ),
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : null}
           </div>

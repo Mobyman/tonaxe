@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { InlineLinks, type InlineLink } from './InlineLinks';
+import { buildAccountExplorerLink, buildAddressLinks } from './inlineActions';
 import { OpcodeBadge } from './OpcodeBadge';
 import { OpcodeChip } from './OpcodeChip';
 import { TruncateValue } from './TruncateValue';
-import { buildToolUrl } from '../lib/toolLinks';
 import { type TraceView } from '../lib/trace';
 
 type SummaryItem = {
@@ -130,14 +130,10 @@ export function TracePanels({ traceView, idPrefix = 'trace' }: TracePanelsProps)
       const accountAddress = traceView.txView.accountAddress;
       const txLinks = accountAddress
         ? [
-            {
-              label: 'Account',
-              href: buildToolUrl('account-explorer', {
-                address: accountAddress,
-                txHash: traceView.txView.hashHex,
-                txLt: traceView.txView.lt,
-              }),
-            },
+            buildAccountExplorerLink(accountAddress, {
+              txHash: traceView.txView.hashHex,
+              txLt: traceView.txView.lt,
+            }),
           ]
         : [];
       return [
@@ -149,30 +145,8 @@ export function TracePanels({ traceView, idPrefix = 'trace' }: TracePanelsProps)
       ];
     }
     const opcode = traceView.opcodes[0];
-    const fromLinks = traceView.messageView.from
-      ? [
-          {
-            label: 'Address',
-            href: buildToolUrl('address', { address: traceView.messageView.from }),
-          },
-          {
-            label: 'Account',
-            href: buildToolUrl('account-explorer', { address: traceView.messageView.from }),
-          },
-        ]
-      : [];
-    const toLinks = traceView.messageView.to
-      ? [
-          {
-            label: 'Address',
-            href: buildToolUrl('address', { address: traceView.messageView.to }),
-          },
-          {
-            label: 'Account',
-            href: buildToolUrl('account-explorer', { address: traceView.messageView.to }),
-          },
-        ]
-      : [];
+    const fromLinks = buildAddressLinks(traceView.messageView.from);
+    const toLinks = buildAddressLinks(traceView.messageView.to);
     return [
       { label: 'Type', value: traceView.messageView.type },
       {
@@ -232,14 +206,10 @@ export function TracePanels({ traceView, idPrefix = 'trace' }: TracePanelsProps)
         ],
         actions: accountAddress
           ? [
-              {
-                label: 'Account',
-                href: buildToolUrl('account-explorer', {
-                  address: accountAddress,
-                  txHash: graphView.hashHex,
-                  txLt: graphView.lt,
-                }),
-              },
+              buildAccountExplorerLink(accountAddress, {
+                txHash: graphView.hashHex,
+                txLt: graphView.lt,
+              }),
             ]
           : [],
         jump: [
@@ -250,16 +220,7 @@ export function TracePanels({ traceView, idPrefix = 'trace' }: TracePanelsProps)
     }
 
     if (selectedMessage) {
-      const addressLinks = (value?: string) =>
-        value
-          ? [
-              { label: 'Address', href: buildToolUrl('address', { address: value }) },
-              {
-                label: 'Account',
-                href: buildToolUrl('account-explorer', { address: value }),
-              },
-            ]
-          : [];
+      const addressLinks = (value?: string) => buildAddressLinks(value);
       return {
         title:
           selectedNode.kind === 'in'

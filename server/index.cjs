@@ -1,6 +1,8 @@
 const http = require('node:http');
+const https = require('node:https');
 const { URL } = require('node:url');
 const crypto = require('node:crypto');
+const { pipeline } = require('node:stream');
 const { LiteClient, LiteRoundRobinEngine, LiteSingleEngine } = require('ton-lite-client');
 const { Functions } = require('ton-lite-client/dist/schema');
 const {
@@ -51,6 +53,9 @@ const tlbCache = new Map();
 const DEFAULT_TIMEOUT_MS = 10000;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 60;
+const TON_STORAGE_PROXY = process.env.TON_STORAGE_PROXY || '';
+const TON_STORAGE_PATH_PREFIX = process.env.TON_STORAGE_PATH_PREFIX || '/tonstorage/';
+const TON_STORAGE_TIMEOUT_MS = Number(process.env.TON_STORAGE_TIMEOUT_MS || 120000);
 
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head']);
 const LITE_METHOD_ALIASES = {
@@ -265,7 +270,7 @@ function normalizeTlbValue(value, seen = new WeakSet()) {
   }
   if (value instanceof Dictionary) {
     const entries = [];
-    for (const [key, val] of value.entries()) {
+    for (const [key, val] of value) {
       entries.push([normalizeTlbValue(key, seen), normalizeTlbValue(val, seen)]);
     }
     return entries;
@@ -1459,8 +1464,106 @@ function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
+function pickProxyClient(url) {
+  return url.protocol === 'https:' ? https : http;
+}
+
+function sanitizeProxyHeaders(headers) {
+  const hopByHop = new Set([
+    'connection',
+    'keep-alive',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'te',
+    'trailers',
+    'transfer-encoding',
+    'upgrade',
+  ]);
+  const sanitized = {};
+  Object.entries(headers || {}).forEach(([key, value]) => {
+    if (hopByHop.has(key.toLowerCase())) return;
+    sanitized[key] = value;
+  });
+  return sanitized;
+}
+
+function extractTonStorageTarget(url, hostHeader) {
+  const host = (hostHeader || '').split(',')[0].trim().split(':')[0];
+  if (host && host.toLowerCase().endsWith('.bag')) {
+    const bagId = host.slice(0, -4);
+    if (/^[0-9a-fA-F]{64}$/.test(bagId)) {
+      return { bagId: bagId.toLowerCase(), path: url.pathname.replace(/^\/+/, ''), search: url.search };
+    }
+  }
+
+  const prefix = TON_STORAGE_PATH_PREFIX.endsWith('/')
+    ? TON_STORAGE_PATH_PREFIX
+    : `${TON_STORAGE_PATH_PREFIX}/`;
+  if (url.pathname.startsWith(prefix)) {
+    const trimmed = url.pathname.slice(prefix.length);
+    const [bagIdRaw, ...pathParts] = trimmed.split('/');
+    if (/^[0-9a-fA-F]{64}$/.test(bagIdRaw || '')) {
+      return {
+        bagId: bagIdRaw.toLowerCase(),
+        path: pathParts.join('/'),
+        search: url.search,
+      };
+    }
+  }
+
+  return null;
+}
+
+function proxyTonStorage(req, res, target) {
+  if (!TON_STORAGE_PROXY) {
+    return sendJson(res, 502, { ok: false, error: 'TON_STORAGE_PROXY is not configured.' });
+  }
+
+  const proxyUrl = new URL(TON_STORAGE_PROXY);
+  const client = pickProxyClient(proxyUrl);
+  const targetPath = target.path ? target.path.replace(/^\/+/, '') : '';
+  const targetUrl = `http://${target.bagId}.bag/${targetPath}${target.search || ''}`;
+  const headers = sanitizeProxyHeaders(req.headers);
+  headers.host = `${target.bagId}.bag`;
+
+  const proxyReq = client.request(
+    {
+      hostname: proxyUrl.hostname,
+      port: proxyUrl.port || (proxyUrl.protocol === 'https:' ? 443 : 80),
+      family: 4,
+      method: req.method,
+      path: targetUrl,
+      headers,
+      timeout: TON_STORAGE_TIMEOUT_MS,
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 502, sanitizeProxyHeaders(proxyRes.headers));
+      pipeline(proxyRes, res, () => undefined);
+    },
+  );
+
+  proxyReq.on('timeout', () => {
+    proxyReq.destroy(new Error('Proxy timeout'));
+  });
+
+  proxyReq.on('error', (err) => {
+    sendJson(res, 502, { ok: false, error: err.message || 'Proxy error' });
+  });
+
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    proxyReq.end();
+    return;
+  }
+
+  pipeline(req, proxyReq, () => undefined);
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
+  const tonStorageTarget = extractTonStorageTarget(url, req.headers.host);
+  if (tonStorageTarget) {
+    return proxyTonStorage(req, res, tonStorageTarget);
+  }
 
   if (url.pathname.startsWith('/api/') && url.pathname !== '/api/health') {
     if (!checkRateLimit(req)) {
@@ -1556,7 +1659,14 @@ const server = http.createServer(async (req, res) => {
           throw new Error('BOC has no cells');
         }
         const slice = cells[0].beginParse();
-        const value = loader(slice);
+        const args = [slice];
+        if (loader.length > 1) {
+          const anyLoader = (innerSlice) => innerSlice.asCell();
+          for (let index = 1; index < loader.length; index += 1) {
+            args.push(anyLoader);
+          }
+        }
+        const value = loader(...args);
         return sendJson(res, 200, {
           ok: true,
           rootType,
@@ -1615,7 +1725,38 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { ok: false, error: 'Not found' });
 });
 
-server.listen(PORT, () => {
-  // eslint-disable-next-line no-console
-  console.log(`API listening on ${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    // eslint-disable-next-line no-console
+    console.log(`API listening on ${PORT}`);
+  });
+}
+
+module.exports = {
+  server,
+  intToIP,
+  normalizeHost,
+  parseNumber,
+  parseBigInt,
+  parseBoolean,
+  parseBufferValue,
+  parseNumberList,
+  parseAddressValue,
+  parseQueryArgs,
+  parseBlockSelector,
+  bigIntToBuffer,
+  normalizeDnsName,
+  getDnsCategory,
+  getDnsCacheKey,
+  normalizeSchema,
+  normalizeOpenApi,
+  normalizeSwagger,
+  resolveRef,
+  applyPathParams,
+  coerceQueryValue,
+  extractTonStorageTarget,
+  sanitizeProxyHeaders,
+  handleTonapiRequest,
+  handleToncenterRequest,
+  rateLimit,
+};

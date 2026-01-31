@@ -8,7 +8,10 @@ import {
   ChevronsRight,
   CircleLink,
   Cube,
+  FolderTree,
   Gear,
+  Globe,
+  Layers,
   LayoutCells,
   PersonMagnifier,
   Server,
@@ -22,11 +25,15 @@ import { BocTool } from './tools/BocTool';
 import { AccountExplorerTool } from './tools/AccountExplorerTool';
 import { JettonNftInspectorTool } from './tools/JettonNftInspectorTool';
 import { CellBuilderTool } from './tools/CellBuilderTool';
+import { BlockProofTool } from './tools/BlockProofTool';
+import { DnsTool } from './tools/DnsTool';
 import { LiteConfigTool } from './tools/LiteConfigTool';
 import { LiteNodeTool } from './tools/LiteNodeTool';
 import { StackTool } from './tools/StackTool';
 import { StateInitTool } from './tools/StateInitTool';
 import { TraceTool } from './tools/TraceTool';
+import { TonStorageTool } from './tools/TonStorageTool';
+import { getPackedState, setToolStateUrl } from './lib/urlState';
 
 type Tool = {
   id: string;
@@ -64,6 +71,27 @@ const tools: Tool[] = [
     description: 'Convert address formats',
     component: AddressTool,
     icon: CircleLink,
+  },
+  {
+    id: 'block-proofs',
+    name: 'Blocks / Proofs',
+    description: 'Decode block data & proofs',
+    component: BlockProofTool,
+    icon: Layers,
+  },
+  {
+    id: 'ton-dns',
+    name: 'TON DNS',
+    description: 'Resolve DNS records',
+    component: DnsTool,
+    icon: Globe,
+  },
+  {
+    id: 'ton-storage',
+    name: 'TON Storage',
+    description: 'Debug storage bags',
+    component: TonStorageTool,
+    icon: FolderTree,
   },
   {
     id: 'account-explorer',
@@ -138,7 +166,8 @@ export default function App() {
   const [activeToolId, setActiveToolId] = useState(() => {
     if (typeof window === 'undefined') return tools[0].id;
     const params = new URLSearchParams(window.location.search);
-    const toolId = params.get('tool');
+    const packed = getPackedState();
+    const toolId = packed?.tool ?? params.get('tool');
     if (toolId === 'tx-explorer') return 'tx-trace';
     return tools.find((tool) => tool.id === toolId)?.id ?? tools[0].id;
   });
@@ -158,8 +187,18 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
-    url.searchParams.set('tool', activeToolId);
-    window.history.replaceState({}, '', url);
+    const hasState = url.searchParams.has('state');
+    const packed = getPackedState();
+    if (hasState) {
+      if (packed && packed.tool === activeToolId) return;
+      setToolStateUrl(activeToolId, {});
+      return;
+    }
+    const hasLegacyParams = Array.from(url.searchParams.keys()).some(
+      (key) => key !== 'tool',
+    );
+    if (hasLegacyParams) return;
+    setToolStateUrl(activeToolId, {});
   }, [activeToolId]);
 
   const isExplorerTool =
@@ -177,6 +216,9 @@ export default function App() {
       'account-explorer',
       'jetton-nft',
       'address',
+      'ton-dns',
+      'ton-storage',
+      'block-proofs',
     ]).has(activeTool.id);
 
   useEffect(() => {

@@ -3,19 +3,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
+  Icon,
   SegmentedRadioGroup,
   Select,
   TextArea,
   TextInput,
 } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 
 import { BocInlinePopover } from '../components/BocInlinePopover';
 import { CopyButton } from '../components/CopyButton';
+import { InlineLinks } from '../components/InlineLinks';
 import { TransactionPreview } from '../components/TransactionPreview';
 import { ToolLayout } from '../components/ToolLayout';
+import {
+  findBlockArtifactsInText,
+  type DetectedBlockArtifact,
+} from '../lib/blockArtifacts';
+import { buildBlockProofAction, buildBocAction } from '../components/inlineActions';
 import { highlightJson } from '../lib/jsonHighlight';
 import { sampleAddress, sampleLiteClientText } from '../lib/samples';
 import { findTransactionsInText, type DetectedTransaction } from '../lib/tx';
+import { buildToolUrl } from '../lib/toolLinks';
+import { getPackedState, readToolParams, setToolStateUrl } from '../lib/urlState';
 
 type Network = 'mainnet' | 'testnet' | 'custom';
 
@@ -712,12 +722,12 @@ export function LiteNodeTool() {
   const [isLoading, setIsLoading] = useState(false);
   const [inlineBoc, setInlineBoc] = useState<string | null>(null);
   const [inlineAnchor, setInlineAnchor] = useState<DOMRect | null>(null);
+  const [inlineArtifact, setInlineArtifact] = useState<DetectedBlockArtifact | null>(null);
   const initialUrlState = useMemo<LiteUrlState | null>(() => {
     if (typeof window === 'undefined') return null;
-    const params = new URLSearchParams(window.location.search);
-    const prefix = 'lite_';
+    const params = readToolParams('lite-node', { prefix: 'lite_' });
     const readValue = (key: string) => {
-      const value = params.get(`${prefix}${key}`);
+      const value = params[key];
       return value && value.trim() ? value : undefined;
     };
     const readJson = <T,>(key: string): T | undefined => {
@@ -747,7 +757,11 @@ export function LiteNodeTool() {
   }, []);
   const initialUrlStateRef = useRef<LiteUrlState | null>(initialUrlState);
   const initialStateAppliedRef = useRef(false);
-  const skipUrlSyncRef = useRef(true);
+  const initialSkipUrlSync =
+    typeof window === 'undefined'
+      ? true
+      : Boolean(getPackedState()?.tool === 'lite-node');
+  const skipUrlSyncRef = useRef(initialSkipUrlSync);
 
   const hasResponse = useMemo(() => responseText.trim().length > 0, [responseText]);
   const highlightedResponse = useMemo(() => highlightJson(responseText), [responseText]);
@@ -755,10 +769,24 @@ export function LiteNodeTool() {
     () => findTransactionsInText(responseText),
     [responseText],
   );
+  const detectedBlockArtifacts = useMemo(
+    () => findBlockArtifactsInText(responseText),
+    [responseText],
+  );
+  const artifactByBoc = useMemo(() => {
+    const map = new Map<string, DetectedBlockArtifact>();
+    detectedBlockArtifacts.forEach((item) => {
+      if (item.boc && !map.has(item.boc)) {
+        map.set(item.boc, item);
+      }
+    });
+    return map;
+  }, [detectedBlockArtifacts]);
 
   useEffect(() => {
     setInlineBoc(null);
     setInlineAnchor(null);
+    setInlineArtifact(null);
   }, [responseText]);
 
   const methods = useMemo(() => LITE_METHODS, []);
@@ -839,39 +867,22 @@ export function LiteNodeTool() {
   const updateUrlState = useCallback(
     (nextState: LiteUrlState, options: { push?: boolean } = {}) => {
       if (typeof window === 'undefined') return;
-      const url = new URL(window.location.href);
-      const params = url.searchParams;
-      const prefix = 'lite_';
-      const setValue = (key: string, value: string | undefined) => {
-        const fullKey = `${prefix}${key}`;
-        if (!value) {
-          params.delete(fullKey);
-          return;
-        }
-        params.set(fullKey, value);
-      };
-      const setJsonValue = (key: string, value: Record<string, string> | undefined) => {
-        const fullKey = `${prefix}${key}`;
-        if (!value || !Object.keys(value).length) {
-          params.delete(fullKey);
-          return;
-        }
-        params.set(fullKey, JSON.stringify(value));
-      };
-      params.set('tool', 'lite-node');
-      setValue('network', nextState.network);
-      setValue('method', nextState.methodId);
-      setValue('filter', nextState.methodFilter);
-      setJsonValue('fields', nextState.fieldValues);
-      setValue('blockMode', nextState.blockMode);
-      setJsonValue('block', nextState.blockValues);
-      setJsonValue('query', nextState.queryArgsValues);
-      setValue('config', nextState.configText);
-      if (options.push) {
-        window.history.pushState({}, '', url);
-      } else {
-        window.history.replaceState({}, '', url);
+      const packed: Record<string, string> = {};
+      if (nextState.network) packed.network = nextState.network;
+      if (nextState.methodId) packed.method = nextState.methodId;
+      if (nextState.methodFilter) packed.filter = nextState.methodFilter;
+      if (nextState.fieldValues && Object.keys(nextState.fieldValues).length) {
+        packed.fields = JSON.stringify(nextState.fieldValues);
       }
+      if (nextState.blockMode) packed.blockMode = nextState.blockMode;
+      if (nextState.blockValues && Object.keys(nextState.blockValues).length) {
+        packed.block = JSON.stringify(nextState.blockValues);
+      }
+      if (nextState.queryArgsValues && Object.keys(nextState.queryArgsValues).length) {
+        packed.query = JSON.stringify(nextState.queryArgsValues);
+      }
+      if (nextState.configText) packed.config = nextState.configText;
+      setToolStateUrl('lite-node', packed, options);
     },
     [],
   );
@@ -896,10 +907,22 @@ export function LiteNodeTool() {
   const openBocInspector = (boc: string) => {
     if (typeof window === 'undefined') return;
     window.sessionStorage.setItem('tonaxe-boc', boc);
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'boc-inspector');
-    url.searchParams.set('bocSource', 'session');
-    window.location.assign(url.toString());
+    window.location.assign(buildToolUrl('boc-inspector', { bocSource: 'session' }));
+  };
+
+  const openBlockTool = (artifact: DetectedBlockArtifact) => {
+    if (typeof window === 'undefined') return;
+    const params: Record<string, string> = {};
+    if (artifact.blockId) {
+      params.blockId = JSON.stringify(artifact.blockId);
+    }
+    if (artifact.boc) {
+      const key = `tonaxe-block-${artifact.kind}`;
+      window.sessionStorage.setItem(key, artifact.boc);
+      params.bocSource = 'session';
+      params.bocKind = artifact.kind;
+    }
+    window.location.assign(buildToolUrl('block-proofs', params));
   };
 
   const handleCopyTx = async (index: number, tx: DetectedTransaction) => {
@@ -948,6 +971,7 @@ export function LiteNodeTool() {
     const rect = bocMatch.getBoundingClientRect();
     setInlineAnchor(rect);
     setInlineBoc(boc);
+    setInlineArtifact(artifactByBoc.get(boc) ?? null);
   };
 
   const parseFieldValue = (field: Field, raw: string) => {
@@ -1185,6 +1209,7 @@ export function LiteNodeTool() {
       description="Typed lite-server requests with explicit parameters."
       actions={
         <Button view="action" size="m" onClick={handleSend} loading={isLoading}>
+          <Icon data={Play} size={16} />
           Send request
         </Button>
       }
@@ -1530,8 +1555,19 @@ export function LiteNodeTool() {
                 onClose={() => {
                   setInlineBoc(null);
                   setInlineAnchor(null);
+                  setInlineArtifact(null);
                 }}
                 onOpenInspector={() => openBocInspector(inlineBoc)}
+                extraActions={
+                  inlineArtifact
+                    ? [
+                        {
+                          label: 'Open block/proof',
+                          onClick: () => openBlockTool(inlineArtifact),
+                        },
+                      ]
+                    : undefined
+                }
               />
             ) : null}
             {activeTx ? (
@@ -1548,13 +1584,15 @@ export function LiteNodeTool() {
                       disabled={!activeTx.source}
                       label="transaction boc"
                     />
-                    <Button
-                      view="outlined"
-                      size="s"
-                      onClick={() => handleOpenTxInBoc(activeTx)}
-                    >
-                      Open in BOC inspector
-                    </Button>
+                    <InlineLinks
+                      items={[
+                        buildBocAction(
+                          () => handleOpenTxInBoc(activeTx),
+                          true,
+                          'BOC inspector',
+                        ),
+                      ]}
+                    />
                   </div>
                 </div>
                 {detectedTransactions.length > 1 ? (
@@ -1581,6 +1619,46 @@ export function LiteNodeTool() {
                   </div>
                 )}
                 <TransactionPreview txView={activeTx.txView} />
+              </div>
+            ) : null}
+            {detectedBlockArtifacts.length ? (
+              <div className="tx-detected">
+                <div className="panel-header compact">
+                  <div>
+                    <div className="panel-title">Detected blocks & proofs</div>
+                    <div className="panel-hint">Parsed from response payload</div>
+                  </div>
+                </div>
+                <div className="tx-detected-list">
+                  {detectedBlockArtifacts.map((item, index) => (
+                    <div key={`${item.kind}-${index}`} className="output-item">
+                      <div className="panel-header compact">
+                        <div>
+                          <div className="panel-title">{item.label}</div>
+                          <div className="panel-hint">{item.path}</div>
+                        </div>
+                        <InlineLinks
+                          items={[
+                            buildBlockProofAction(
+                              () => openBlockTool(item),
+                              true,
+                              'Block proofs',
+                            ),
+                            buildBocAction(
+                              () => {
+                                if (!item.boc) return;
+                                openBocInspector(item.boc);
+                              },
+                              true,
+                              'BOC inspector',
+                              !item.boc,
+                            ),
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : null}
           </div>

@@ -1,23 +1,19 @@
+import { encodeToolState } from './urlState';
+
 type ToolParams = Record<string, string | undefined>;
 
 export function buildToolUrl(tool: string, params: ToolParams = {}) {
-  const searchParams = new URLSearchParams();
-  searchParams.set('tool', tool);
+  const packedParams: Record<string, string> = {};
   Object.entries(params).forEach(([key, value]) => {
     if (!value) return;
-    searchParams.set(key, value);
+    packedParams[key] = value;
   });
+  const state = encodeToolState(tool, packedParams);
   if (typeof window === 'undefined') {
-    return `?${searchParams.toString()}`;
+    return `?state=${state}`;
   }
   const url = new URL(window.location.href);
-  url.searchParams.forEach((_, key) => {
-    if (key !== 'tool') url.searchParams.delete(key);
-  });
-  url.searchParams.set('tool', tool);
-  Object.entries(params).forEach(([key, value]) => {
-    if (!value) return;
-    url.searchParams.set(key, value);
-  });
+  url.search = '';
+  url.searchParams.set('state', state);
   return url.toString();
 }

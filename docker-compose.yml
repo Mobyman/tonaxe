@@ -3,6 +3,18 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
+    environment:
+      - TON_STORAGE_PROXY=http://tonproxy:8080
+      - TON_STORAGE_PATH_PREFIX=/tonstorage/
+      - TON_STORAGE_TIMEOUT_MS=120000
+    expose:
+      - "8080"
+    depends_on:
+      - tonproxy
+  tonproxy:
+    build:
+      context: ../Tonutils-Proxy
+      dockerfile: Dockerfile
     expose:
       - "8080"
   tonaxe:

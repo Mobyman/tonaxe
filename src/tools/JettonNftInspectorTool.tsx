@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { Alert, Button, Select, TextArea, TextInput } from '@gravity-ui/uikit';
+import { Alert, Button, Icon, Select, TextArea, TextInput } from '@gravity-ui/uikit';
+import { Play } from '@gravity-ui/icons';
 import { Cell, Dictionary, TupleReader, parseTuple, serializeTuple } from '@ton/core';
 import { sha256_sync } from '@ton/crypto';
 import { Buffer } from 'buffer';
@@ -10,7 +11,14 @@ import { InlineLinks } from '../components/InlineLinks';
 import { ToolLayout } from '../components/ToolLayout';
 import { TransactionPreview } from '../components/TransactionPreview';
 import { TruncateValue } from '../components/TruncateValue';
-import { sampleAddress, sampleLiteClientText } from '../lib/samples';
+import {
+  buildAccountExplorerLink,
+  buildAddressLinks,
+  buildAddressToolLink,
+  buildBocAction,
+  buildTraceAction,
+} from '../components/inlineActions';
+import { sampleLiteClientText, sampleNftItemAddress } from '../lib/samples';
 import { buildToolUrl } from '../lib/toolLinks';
 import { type TxView } from '../lib/tx';
 import { parseTransactionList as parseTransactionListFromBoc } from '../lib/txParser';
@@ -326,7 +334,7 @@ function filterMetadataItems(
 export function JettonNftInspectorTool() {
   const [network, setNetwork] = useState<Network>('mainnet');
   const [configText, setConfigText] = useState(sampleLiteClientText);
-  const [address, setAddress] = useState(sampleAddress.bounceable);
+  const [address, setAddress] = useState(sampleNftItemAddress);
   const [countText, setCountText] = useState('10');
   const [dnsCategory, setDnsCategory] = useState('wallet');
   const [metadataFilter, setMetadataFilter] = useState('all');
@@ -431,38 +439,16 @@ export function JettonNftInspectorTool() {
     }
   };
 
-  const openAddressTool = () => {
-    if (typeof window === 'undefined' || !addressForLinks) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'address');
-    url.searchParams.set('address', addressForLinks);
-    window.location.assign(url.toString());
-  };
-
-  const openAccountExplorer = () => {
-    if (typeof window === 'undefined' || !addressForLinks) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'account-explorer');
-    url.searchParams.set('address', addressForLinks);
-    window.location.assign(url.toString());
-  };
-
   const openTxTrace = (boc: string) => {
     if (typeof window === 'undefined') return;
     window.sessionStorage.setItem('tonaxe-trace', boc);
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'tx-trace');
-    url.searchParams.set('traceSource', 'session');
-    window.location.assign(url.toString());
+    window.location.assign(buildToolUrl('tx-trace', { traceSource: 'session' }));
   };
 
   const openBocInspector = (boc: string) => {
     if (typeof window === 'undefined') return;
     window.sessionStorage.setItem('tonaxe-boc', boc);
-    const url = new URL(window.location.href);
-    url.searchParams.set('tool', 'boc-inspector');
-    url.searchParams.set('bocSource', 'session');
-    window.location.assign(url.toString());
+    window.location.assign(buildToolUrl('boc-inspector', { bocSource: 'session' }));
   };
 
   const fetchLite = async (method: string, params: Record<string, unknown>) => {
@@ -785,6 +771,7 @@ export function JettonNftInspectorTool() {
       description="Detect Jetton/NFT contracts, decode metadata, owners, and recent events."
       actions={
         <Button view="action" size="m" onClick={handleLoad} loading={isLoading}>
+          <Icon data={Play} size={16} />
           Load asset
         </Button>
       }
@@ -805,14 +792,9 @@ export function JettonNftInspectorTool() {
                 disabled={!copyAddressValue}
                 label="address"
               />
-              <Button
-                view="outlined"
-                size="s"
-                onClick={openAddressTool}
-                disabled={!addressForLinks}
-              >
-                Open in Address tools
-              </Button>
+              {addressForLinks ? (
+                <InlineLinks items={[buildAddressToolLink(addressForLinks, true)]} />
+              ) : null}
             </div>
           </div>
           <div className="control-group">
@@ -842,21 +824,29 @@ export function JettonNftInspectorTool() {
                     <div className="value-stack">
                       {resolvedSteps.map((step, index) => (
                         <div key={`${step.resolver}-${index}`} className="dns-step">
-                          <span className="mono">
+                          <div className="dns-step-row mono">
                             #{index + 1} {step.recordType ?? 'unknown'}
-                            {step.recordTag ? ` ${step.recordTag}` : ''}{' '}
-                            {step.recordAddress ? `→ ${step.recordAddress}` : ''}{' '}
+                            {step.recordTag ? ` ${step.recordTag}` : ''}
                             {step.recordFlags !== null && step.recordFlags !== undefined
-                              ? `(flags ${step.recordFlags})`
+                              ? ` (flags ${step.recordFlags})`
                               : ''}
-                          </span>
+                          </div>
+                          {step.recordAddress ? (
+                            <div className="dns-step-row">
+                              <span className="mono">→</span>
+                              <TruncateValue
+                                value={step.recordAddress}
+                                label="resolver address"
+                                mono
+                                withCopy
+                              />
+                              <InlineLinks items={buildAddressLinks(step.recordAddress)} />
+                            </div>
+                          ) : null}
                           {step.recordBoc ? (
                             <InlineLinks
                               items={[
-                                {
-                                  label: 'Record BOC',
-                                  onClick: () => openBocInspector(step.recordBoc || ''),
-                                },
+                                buildBocAction(() => openBocInspector(step.recordBoc || '')),
                               ]}
                             />
                           ) : null}
@@ -872,20 +862,7 @@ export function JettonNftInspectorTool() {
               </div>
             ) : null}
             {addressForLinks ? (
-              <InlineLinks
-                items={[
-                  {
-                    label: 'Address tool',
-                    href: buildToolUrl('address', { address: addressForLinks }),
-                  },
-                  {
-                    label: 'Account explorer',
-                    href: buildToolUrl('account-explorer', {
-                      address: addressForLinks,
-                    }),
-                  },
-                ]}
-              />
+              <InlineLinks items={buildAddressLinks(addressForLinks)} />
             ) : null}
           </div>
           <div className="control-group">
@@ -1079,24 +1056,20 @@ export function JettonNftInspectorTool() {
               <div className="panel-hint">Jetton/NFT content and keys</div>
             </div>
             <div className="account-actions">
-              {bocActions.map((action) => (
-                <Button
-                  key={action.label}
-                  view="outlined"
-                  size="s"
-                  onClick={() => openBocInspector(action.boc)}
-                >
-                  {action.label}
-                </Button>
-              ))}
-              <Button
-                view="outlined"
-                size="s"
-                onClick={openAccountExplorer}
-                disabled={!addressForLinks}
-              >
-                Open in Account explorer
-              </Button>
+              {bocActions.length ? (
+                <InlineLinks
+                  items={bocActions.map((action) =>
+                    buildBocAction(
+                      () => openBocInspector(action.boc),
+                      false,
+                      action.label,
+                    ),
+                  )}
+                />
+              ) : null}
+              {addressForLinks ? (
+                <InlineLinks items={[buildAccountExplorerLink(addressForLinks)]} />
+              ) : null}
             </div>
           </div>
 
@@ -1190,16 +1163,16 @@ export function JettonNftInspectorTool() {
                 disabled={!activeTx.boc}
                 label="transaction boc"
               />
-              <Button view="outlined" size="s" onClick={() => openTxTrace(activeTx.boc)}>
-                Open in Tx trace
-              </Button>
-              <Button
-                view="outlined"
-                size="s"
-                onClick={() => openBocInspector(activeTx.boc)}
-              >
-                Open in BOC inspector
-              </Button>
+              <InlineLinks
+                items={[
+                  buildTraceAction(() => openTxTrace(activeTx.boc), true, 'Tx trace'),
+                  buildBocAction(
+                    () => openBocInspector(activeTx.boc),
+                    true,
+                    'BOC inspector',
+                  ),
+                ]}
+              />
             </div>
           ) : null}
         </div>
